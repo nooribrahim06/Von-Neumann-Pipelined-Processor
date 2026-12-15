@@ -17,8 +17,8 @@ package cpu_pkg is
     subtype reg_id_t  is std_logic_vector(REG_WIDTH-1 downto 0);
     subtype addr_t    is std_logic_vector(ADDR_WIDTH-1 downto 0);
     subtype ex1_ctrl_t is std_logic_vector(7 downto 0);
-    subtype ex2_ctrl_t is std_logic_vector(8 downto 0);
-    subtype mem_ctrl_t is std_logic_vector(5 downto 0);
+    subtype ex2_ctrl_t is std_logic_vector(3 downto 0);
+    subtype mem_ctrl_t is std_logic_vector(11 downto 0);
     subtype wb_ctrl_t  is std_logic_vector(1 downto 0);
 
     -- V2_01 opcodes (in binary order).
@@ -54,6 +54,8 @@ package cpu_pkg is
 
     -- Reserved: 10001, 10101, 10111; decode to all-zero controls.
 
+    -- Bit layouts follow the control-unit block diagram (top to bottom = MSB to LSB).
+
     -- EX1: SETC | wb_sel | ALUOp | INC | has_imm
     constant EX1_SETC       : natural := 7;
     constant EX1_WB_SEL_HI  : natural := 6;
@@ -62,23 +64,24 @@ package cpu_pkg is
     constant EX1_ALU_OP_LO  : natural := 2;
     constant EX1_INC        : natural := 1;
     constant EX1_HAS_IMM    : natural := 0;
-    -- EX2: INT | JType | index | jmp/call | PCStore | RET | RTI | HLT
-    constant EX2_INT        : natural := 8;
-    constant EX2_JTYPE_HI   : natural := 7;
-    constant EX2_JTYPE_LO   : natural := 6;
-    constant EX2_INDEX      : natural := 5;
-    constant EX2_JMP_CALL   : natural := 4;
-    constant EX2_PCSTORE    : natural := 3;
-    constant EX2_RET        : natural := 2;
-    constant EX2_RTI        : natural := 1;
-    constant EX2_HLT        : natural := 0;
-    -- MEM: OUT | StackOp | MemOp | MemtoReg | MemWrite
-    constant MEM_OUT        : natural := 5;
-    constant MEM_STACK_HI   : natural := 4;
-    constant MEM_STACK_LO   : natural := 3;
-    constant MEM_OP         : natural := 2;
-    constant MEM_TO_REG     : natural := 1;
-    constant MEM_WRITE      : natural := 0;
+    -- EX2: JType | index | jmp/call
+    constant EX2_JTYPE_HI   : natural := 3;
+    constant EX2_JTYPE_LO   : natural := 2;
+    constant EX2_INDEX      : natural := 1;
+    constant EX2_JMP_CALL   : natural := 0;
+    -- MEM: memtoreg | OUT | StackOp | MemOp | INT | mem_write | Pc_Store | mem_use | RET | RTI | HLT
+    constant MEM_TO_REG     : natural := 11;
+    constant MEM_OUT        : natural := 10;
+    constant MEM_STACK_HI   : natural := 9;
+    constant MEM_STACK_LO   : natural := 8;
+    constant MEM_OP         : natural := 7;
+    constant MEM_INT        : natural := 6;
+    constant MEM_WRITE      : natural := 5;
+    constant MEM_PCSTORE    : natural := 4;
+    constant MEM_USE        : natural := 3;
+    constant MEM_RET        : natural := 2;
+    constant MEM_RTI        : natural := 1;
+    constant MEM_HLT        : natural := 0;
     -- WB: SWP | wb_en
     constant WB_SWP         : natural := 1;
     constant WB_EN          : natural := 0;

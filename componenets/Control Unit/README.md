@@ -1,163 +1,386 @@
-# Team 6 — Control Unit Optimization: V1 to V2
+# Normal Control Unit — `cu_normal.vhd`
 
-## 1. Objective and design changes
+## 1. Overview
 
-V2 reassigns the 5-bit instruction opcodes to simplify the centralized combinational Control Unit (CU). The original instruction semantics, register fields, datapath, six pipeline stages, all 20 named control signals (25 bits), and the control signal encodings remain unchanged. NOP remains `00000`; reserved opcodes generate all-zero controls.
+The Normal Control Unit is a centralized combinational instruction decoder located in the Instruction Decode (ID) stage of the processor.
 
-The search used simulated annealing to group instructions with similar control words at nearby binary opcodes, followed by SOP/POS Boolean minimization and pairwise-swap hill climbing. The objective was the total number of opcode literal occurrences, not FPGA area. The selected mapping is `V2_01`, tested using both VHDL CASE and Boolean implementations.
+Its main responsibility is to translate the instruction opcode into the control signals required by the different pipeline stages.
 
-## 2. Opcode reassignment
+The control unit does not execute instructions itself. Instead, it tells the datapath what operations to perform, which data paths to select, and which components to enable.
 
-| Instruction | V1 opcode | V2 opcode |
+It generates control signals for all 29 defined instruction opcodes.
+
+## 2. Position in the Pipeline
+
+The processor consists of six pipeline stages:
+
+```text
+IF → ID → EX1 → EX2 → MEM → WB
+      │
+      └── Normal Control Unit
+```
+
+All instruction control signals are generated during the ID stage and are propagated alongside the instruction's data through the pipeline registers.
+
+```text
+           IF/ID Register
+                 │
+        Opcode + INT Index
+                 │
+         Normal Control Unit
+                 │
+    ┌──────┬─────┼─────┬──────┐
+    │      │     │     │      │
+   EX1    EX2   MEM    WB    SWP
+    │      │     │     │      │
+    └──────┴─────┴─────┘    Hazard
+            │                Unit
+      ID/EX1 Register
+```
+
+Each control group is consumed when its corresponding instruction reaches the appropriate pipeline stage.
+
+## 3. Entity Interface
+
+### Inputs
+
+| Signal | Size | Description |
+|---|---:|---|
+| `opcode` | 5 bits | Instruction opcode extracted from `instruction(31 downto 27)` |
+| `index_in` | 1 bit | Interrupt index extracted from `instruction(16)` |
+
+The control unit does not require register addresses, register values, immediate values, flags, a clock, or a reset signal.
+
+### Outputs
+
+| Signal | Type | Destination |
 |---|---|---|
-| NOP | `00000` | `00000` |
-| HLT | `00001` | `00001` |
-| SETC | `00010` | `00111` |
-| NOT | `00011` | `01111` |
-| INC | `00100` | `11101` |
-| OUT | `00101` | `10000` |
-| IN | `00110` | `11111` |
-| ADD | `01000` | `00100` |
-| SUB | `01001` | `01101` |
-| AND | `01010` | `00110` |
-| IADD | `01011` | `11100` |
-| CMP | `01100` | `00101` |
-| LDM | `01101` | `11110` |
-| SHR | `01110` | `01110` |
-| SHL | `01111` | `01100` |
-| MOV | `10000` | `10100` |
-| SWAP | `10001` | `10110` |
-| PUSH | `10100` | `10010` |
-| POP | `10101` | `00010` |
-| LDD | `10110` | `01010` |
-| STD | `10111` | `11010` |
-| JZ | `11000` | `01001` |
-| JN | `11001` | `11000` |
-| JC | `11010` | `01000` |
-| JMP | `11011` | `11001` |
-| CALL | `11100` | `11011` |
-| RET | `11101` | `01011` |
-| INT | `11110` | `10011` |
-| RTI | `11111` | `00011` |
-| Reserved | `00111`, `10010`, `10011` | `10001`, `10101`, `10111` |
+| `ex1_c` | `ex1_ctrl_t` | Execute-1 stage |
+| `ex2_c` | `ex2_ctrl_t` | Execute-2 stage |
+| `mem_c` | `mem_ctrl_t` | Memory stage |
+| `wb_c` | `wb_ctrl_t` | Write-Back stage |
+| `swp` | `std_logic` | Hazard Unit |
 
-## 3. Control logic changes
+All control group types, bit positions, and encoding constants are defined in `cpu_pkg`.
 
-The following are the actual equations from the V1 and V2 Boolean decoder files. `o4`–`o0` denote opcode bits (MSB to LSB); `~` means NOT, `&` means AND, and `+` means OR. Parentheses indicate evaluation order. Counts measure opcode literal occurrences, not gates, LUTs or ALMs. Positive savings are attributable to the complete opcode arrangement, not to individual instruction moves in isolation.
+## 4. Internal Implementation
 
-| Control bit | V1 equation | V2 equation | Literals V1 → V2 |
-|---|---|---|---:|
-| `SETC` | `o1 & ~o0 & ~o2 & ~o3 & ~o4` | `o0 & o1 & o2 & ~o3 & ~o4` | 5 → 5 |
-| `wb_sel[1]` | `o2 & ~o4 & (o1 + o3) & (o0 + ~o3) & (~o0 + ~o1)` | `o1 & o2 & o3 & o4` | 8 → 4 |
-| `wb_sel[0]` | `(o0 + o4) & (o2 + o4) & (o2 + ~o1) & (o4 + ~o1) & (~o3 + ~o4) & (o1 + ~o0 + ~o2 + ~o4)` | `~o0 & (o3 + o4) & (o1 + ~o3) & (o4 + ~o2)` | 14 → 7 |
-| `ALUOp[2]` | `o1 & o3 & ~o4 & (o2 + ~o0)` | `o2 & ~o0 & ~o4 & (o1 + o3)` | 5 → 5 |
-| `ALUOp[1]` | `~o4 & (o2 + o3) & (o0 + ~o1) & (o3 + ~o0) & (o1 + ~o0 + ~o2)` | `o2 & ~o1 & (o3 + ~o4)` | 10 → 4 |
-| `ALUOp[0]` | `~o4 & (o0 + o2) & (o0 + o3) & (o1 + o3) & (~o0 + ~o2) & (o2 + ~o1 + ~o3)` | `o2 & ~o4 & (o0 + o1) & (o3 + ~o1)` | 12 → 6 |
-| `INC` | `o2 & ~o0 & ~o1 & ~o3 & ~o4` | `o0 & o2 & o3 & o4 & ~o1` | 5 → 5 |
-| `has_imm` | `(o3 & o4 & ~o2) + (o0 & o1 & o3 & ~o4) + (o0 & o2 & o3 & ~o4) + (o1 & o2 & o3 & ~o4) + (o1 & o2 & o4 & ~o3) + (o3 & o4 & ~o0 & ~o1)` | `o3 & (~o0 + ~o2) & (o4 + ~o0 + ~o1)` | 23 → 6 |
-| `INT` | `o1 & o2 & o3 & o4 & ~o0` | `o0 & o1 & o4 & ~o2 & ~o3` | 5 → 5 |
-| `JType[1]` | `o3 & o4 & ~o2 & (o0 + o1) & (~o0 + ~o1)` | `o3 & ~o0 & ~o1 & ~o2` | 7 → 4 |
-| `JType[0]` | `o3 & o4 & ~o0 & ~o2` | `o3 & ~o1 & ~o2 & ~o4` | 4 → 4 |
-| `index` | `INT & index_in` | `INT & index_in` | Shared INT decode |
-| `jmp/call` | `o3 & o4 & (o1 + o2) & (o0 + ~o1) & (~o0 + ~o2)` | `o0 & o3 & o4 & ~o2` | 8 → 4 |
-| `PCStore` | `o2 & o3 & o4 & ~o0` | `o0 & o1 & o4 & ~o2` | 4 → 4 |
-| `RET` | `o0 & o2 & o3 & o4` | `o0 & o1 & ~o2 & ~o4` | 4 → 4 |
-| `RTI` | `o0 & o1 & o2 & o3 & o4` | `o0 & o1 & ~o2 & ~o3 & ~o4` | 5 → 5 |
-| `HLT` | `o0 & ~o1 & ~o2 & ~o3 & ~o4` | `o0 & ~o1 & ~o2 & ~o3 & ~o4` | 5 → 5 |
-| `OUT` | `o0 & o2 & ~o1 & ~o3 & ~o4` | `o4 & ~o0 & ~o1 & ~o2 & ~o3` | 5 → 5 |
-| `StackOp[1]` | `o2 & o4 & (o3 + ~o1)` | `o1 & ~o2 & (o0 + ~o3)` | 4 → 4 |
-| `StackOp[0]` | `o0 & o2 & o4 & (o3 + ~o1)` | `o1 & ~o2 & ~o4 & (o0 + ~o3)` | 5 → 5 |
-| `MemOp` | `o1 & o2 & o4 & ~o3` | `o1 & o3 & ~o0 & ~o2` | 4 → 4 |
-| `MemtoReg` | `o2 & o4 & ~o3 & (o0 + o1) & (~o0 + ~o1)` | `o1 & ~o0 & ~o2 & ~o4` | 7 → 4 |
-| `MemWrite` | `o2 & o4 & (o1 + ~o0) & (~o0 + ~o3) & (o0 + o3 + ~o1)` | `o1 & o4 & ~o2` | 9 → 3 |
-| `SWP` | `o0 & o4 & ~o1 & ~o2 & ~o3` | `o1 & o2 & o4 & ~o0 & ~o3` | 5 → 5 |
-| `wb_en` | `(~o3 + ~o4) & (o0 + o2 + o3 + o4) & (o2 + ~o1 + ~o4) & (o1 + o3 + o4 + ~o0) & (o0 + o1 + ~o2 + ~o3) & (o0 + o1 + ~o2 + ~o4) & (o3 + ~o0 + ~o1 + ~o2)` | `(o2 & o3) + (o2 & ~o0) + (o1 & ~o0 & ~o4)` | 25 → 7 |
+The control unit is implemented using a single combinational process:
 
-The largest improvements arise from grouping instructions sharing write-back, immediate, ALU and memory controls. For example, PUSH, STD, CALL and INT now occupy the pattern `1X01X` (`X` is an irrelevant opcode bit), reducing `MemWrite` to `o4 & ~o2 & o1`. POP and LDD differ in only one bit, simplifying `MemtoReg`.
-
-The original search metric counts the INT opcode decode twice (once for INT and once as the condition for `index`): **193 → 119 literals (38.34% reduction)**. Counting that decode once gives **188 → 114 opcode literals**. The final `index = INT & index_in` gate is unchanged and excluded from these opcode-literal totals. These are representation-level metrics, not proof of minimum hardware.
-
-## 4. FPGA synthesis results
-
-Measured using Quartus Prime Lite 20.1.1, Cyclone V (5CSEMA5F31C6), from the completed control-path experiments:
-
-| Version | Opcode assignment | Transported control bits | Control FFs | CU-only ALMs (CASE) | CU + pipeline ALMs (CASE / Boolean) |
-|---|---|---:|---:|---:|---:|
-| V1 | Original | 25 | 52 | 14 | 23 / 24 |
-| V2 | Optimized | 25 | 52 | 14 | 23 / 24 |
-| V3 | Original, reduced controls | 21 | 42 | Not measured | 22 / 22 |
-| V4 | Re-optimized, reduced controls | 21 | 42 | Not measured | 22 / 22 |
-
-**Why V1 and V2 have equal ALM counts:** FPGA logic is implemented with lookup tables rather than a separate hardware gate for each Boolean operator. Cyclone V ALMs can implement a single function of up to six inputs in normal mode and can pack certain pairs of functions. Since most CU outputs depend on five opcode bits, a shorter expression may occupy the same LUT resources as a longer one. Quartus also performs its own logic optimization and packing. Consequently, fewer literals do not guarantee fewer ALMs. Equal area does not establish equal timing or identical internal mapping.
-
-V2 remains a reasonable choice when simpler Boolean representation is desirable and the ISA encoding can still be changed. The assembler and any hardcoded opcode comparisons must be updated; the rest of the control matrix is unchanged.
-
-## 5. Further area optimization: eliminate redundant transported signals
-
-Four control outputs can be reconstructed from other controls already present at the consuming stage. Let `S1` and `S0` denote the two `StackOp` bits. The proposed reduced control interface is 21 bits; this preserves the centralized instruction decoder and adds only small local reconstruction expressions, not full opcode decoders in each stage.
-
-| Removed transported signal | Reconstruction equation | Stage | FFs saved |
-|---|---|---|---:|
-| MemWrite | `(S1 & ~S0) + (MemOp & ~wb_en)` | MEM | 3 |
-| MemtoReg | `wb_en & (MemOp + S0)` | MEM | 3 |
-| RET | `S0 & ~wb_en` | EX2 | 2 |
-| PCStore | `INT + (jmp_call & S1)` | EX2 | 2 |
-| **Total** | | | **10** |
-
-| Pipeline register | V1 / V2 control bits | V3 / V4 control bits |
-|---|---:|---:|
-| ID/EX1 | 25 | 21 |
-| EX1/EX2 | 17 | 13 |
-| EX2/MEM | 8 | 6 |
-| MEM/WB | 2 | 2 |
-| **Total** | **52** | **42** |
-
-This approach has already demonstrated a reduction of **10 FFs (19.23%) and 1 ALM (23 → 22, 4.35%)** in the control-pipeline benchmark. It does not imply a saving of 10 ALMs or establish the final full-processor area. Use the decoded, stage-aligned controls for reconstruction, not a temporarily inhibited write enable; preserve stall/flush and interrupt sequencing. Adoption requires checking all actual consumers and instructor approval for the local reconstruction.
-
-Note: V4 uses a separately optimized opcode mapping for the reduced control matrix. Keeping the V2 mapping while reducing the transported controls would be another valid experiment, but its fitted area has not been reported separately.
-
-## 6. Cascading and shared logic inside the centralized CU
-
-A further, independent opportunity is to reuse common intermediate Boolean expressions or previously generated controls within the same combinational CU. No instruction encoding, output interface or pipeline storage changes are required.
-
-For example, V2 independently generates `MemWrite`, `PCStore` and `INT` as three related opcode functions. Instead of repeating their common terms, use the following acyclic dependency chain:
-
-```text
-MemWrite = o4 & ~o2 & o1
-PCStore  = MemWrite & o0
-INT      = PCStore & ~o3
-index    = INT & index_in
+```vhdl
+process(opcode, index_in)
 ```
 
-A broader shared implementation is:
+Whenever either input changes, the process reevaluates the control outputs.
 
-```text
-T        = ~o2 & o1
-B        = T & ~o4
-MemWrite = T & o4
-PCStore  = MemWrite & o0
-INT      = PCStore & ~o3
-RET      = B & o0
-RTI      = RET & ~o3
-MemtoReg = B & ~o0
-MemOp    = T & o3 & ~o0
+### Step 1 — Assign Default Values
+
+Before decoding any instruction, all control groups are initialized to their NOP values.
+
+```vhdl
+ex1_c <= EX1_NOP;
+ex2_c <= EX2_NOP;
+mem_c <= MEM_NOP;
+wb_c  <= WB_NOP;
+swp   <= '0';
 ```
 
-For these seven opcode-derived outputs, the independent equations contain 29 literal occurrences. The shared version contains 19 operand occurrences, including the definitions of `T` and `B` and references to intermediate signals. This is an illustrative reduction in repeated logic, not a directly comparable whole-decoder opcode-literal score or a measured ALM saving. The shared equations were checked against all 32 V2 opcodes; `index` additionally uses the external index bit.
+These defaults ensure that unnecessary operations remain disabled unless explicitly required by an instruction.
 
-Explicit cascading may increase logic depth, while Quartus may already share or flatten the same expressions. Therefore, compare ALMs, combinational ALUTs and timing before adopting a shared implementation. All dependencies must remain combinational and acyclic. No additional pipeline stages are introduced.
+They also prevent:
 
-## 7. Recommendation and verification status
+- Unintended register writes.
+- Unintended memory writes.
+- Unintended control-flow changes.
+- Inferred latches caused by incomplete assignments.
 
-- Prioritize V2 for the implementation baseline if the team agrees to update the opcode table. It preserves all original controls while simplifying their Boolean representation.
-- Retain V4 / reduced-control transport as the next area-saving option, subject to architectural approval and end-to-end verification.
-- Treat explicit cascading as an optional CU-only refinement; no additional ALM saving has been demonstrated for it.
+### Step 2 — Decode the Opcode
 
-The generated V1 and V2 Boolean decoders were rechecked against their instruction control words for all 64 binary opcode/index combinations. The four reconstruction equations also pass the 64-combination truth-table check. Quartus compilation succeeded for all 16 control-path experiments, but HDL functional simulation, full-processor integration and timing comparison remain outstanding. The search does not prove global optimality.
+A `case` statement identifies the instruction.
 
-### References
+```vhdl
+case opcode is
+    when OP_ADD =>
+        ...
+    when OP_SUB =>
+        ...
+    when OP_LDD =>
+        ...
+    when others =>
+        null;
+end case;
+```
 
-- Team 6 Phase 1 report, instruction encodings and control matrix (pp. 3–6).
-- `Team6_CU_Optimizer.zip`: `output/V1_01_boolean/decoder.vhd`, `output/V2_01_boolean/decoder.vhd`, `output/V2_01_case/opcodes.csv`, and `output/V3_01_case/control_bench.vhd`.
-- Team 6 Quartus compilation results, including the standalone V1/V2 CU-only tests.
-- [Altera Cyclone V Device Handbook — ALM Normal Mode](https://docs.altera.com/r/docs/683375/current/cyclone-v-device-handbook-volume-1-device-interfaces-and-integration/normal-mode?contentId=fuSGiMG_FNdD_XLdMDfjRw).
+Each case overrides only the control signals required by that instruction. All remaining signals retain their default values.
+
+### Step 3 — Release Control Signals
+
+The generated control signals are passed to the pipeline registers and used by the appropriate stages.
+
+The control unit itself contains no storage elements, counters, or finite state machines.
+
+## 5. Control Signal Groups
+
+### 5.1 Execute-1 Controls (`ex1_c`)
+
+These signals configure the ALU, operand selection, and result selection.
+
+| Signal | Responsibility |
+|---|---|
+| `EX1_ALU_OP` | Selects the ALU operation |
+| `EX1_WB_SEL` | Selects the result or data path |
+| `EX1_HAS_IMM` | Indicates that the instruction uses an immediate value or offset |
+| `EX1_INC` | Enables the increment operation |
+| `EX1_SETC` | Requests setting the carry flag |
+
+The ALU operation is selected using the constants defined in `cpu_pkg`, such as `ALU_ADD`, `ALU_SUB`, and `ALU_AND`.
+
+### 5.2 Execute-2 Controls (`ex2_c`)
+
+These signals configure branch decision logic and provide the software interrupt index.
+
+| Signal | Responsibility |
+|---|---|
+| `EX2_JTYPE` | Selects the conditional jump type |
+| `EX2_JMP_CALL` | Indicates an unconditional jump or call |
+| `EX2_INDEX` | Carries the software interrupt index |
+
+The conditional jump types are:
+
+| Constant | Condition |
+|---|---|
+| `J_Z` | Zero flag |
+| `J_N` | Negative flag |
+| `J_C` | Carry flag |
+
+The actual branch decision is performed in EX2, not inside the control unit.
+
+The EX2 datapath is also responsible for effective memory address calculation for `LDD` and `STD`.
+
+### 5.3 Memory Controls (`mem_c`)
+
+These signals control memory operations, stack operations, and special processor operations.
+
+| Signal | Responsibility |
+|---|---|
+| `MEM_USE` | Indicates that the instruction requires memory access |
+| `MEM_WRITE` | Enables memory writing |
+| `MEM_TO_REG` | Selects memory data as the register write-back result |
+| `MEM_OP` | Identifies normal addressed memory operations such as `LDD` and `STD` |
+| `MEM_STACK` | Selects the stack operation |
+| `MEM_PCSTORE` | Selects the return address for stack storage |
+| `MEM_RET` | Indicates a return operation |
+| `MEM_INT` | Indicates a software interrupt |
+| `MEM_RTI` | Indicates a return from interrupt |
+| `MEM_OUT` | Enables output port updating |
+| `MEM_HLT` | Requests processor halt |
+
+Stack operations are selected using `STACK_PUSH` and `STACK_POP`.
+
+### 5.4 Write-Back Controls (`wb_c`)
+
+| Signal | Responsibility |
+|---|---|
+| `WB_EN` | Enables writing to the register file |
+
+When `WB_EN = '1'`, the instruction is allowed to update its destination register in the WB stage.
+
+Instructions such as `CMP`, `STD`, `PUSH`, and branches do not enable register write-back.
+
+### 5.5 Hazard Unit Control (`swp`)
+
+The `swp` signal identifies a `SWAP` instruction.
+
+```vhdl
+swp <= '1';
+```
+
+It notifies the Hazard Unit that additional instruction sequencing is required.
+
+For all other instructions, `swp` remains zero.
+
+## 6. Instruction Decoding Reference
+
+The following tables show the controls explicitly assigned by each opcode. Signals not mentioned retain their NOP defaults.
+
+### One-Operand Instructions
+
+| Opcode | Instruction | Active Controls |
+|---|---|---|
+| `00000` | NOP | None |
+| `00001` | HLT | `MEM_HLT` |
+| `00010` | SETC | `EX1_SETC` |
+| `00011` | NOT | `ALU_NOT`, `WB_EN` |
+| `00100` | INC | `ALU_ADD`, `EX1_INC`, `WB_EN` |
+| `00101` | OUT | `WB_SEL_REG`, `MEM_OUT` |
+| `00110` | IN | `WB_SEL_IN`, `WB_EN` |
+
+### Arithmetic, Logical and Data Transfer Instructions
+
+| Opcode | Instruction | Active Controls |
+|---|---|---|
+| `01000` | ADD | `ALU_ADD`, `WB_EN` |
+| `01001` | SUB | `ALU_SUB`, `WB_EN` |
+| `01010` | AND | `ALU_AND`, `WB_EN` |
+| `01011` | IADD | `ALU_ADD`, `EX1_HAS_IMM`, `WB_EN` |
+| `01100` | CMP | `ALU_SUB` |
+| `01101` | LDM | `WB_SEL_IMM`, `EX1_HAS_IMM`, `WB_EN` |
+| `01110` | SHR | `ALU_SHR`, `EX1_HAS_IMM`, `WB_EN` |
+| `01111` | SHL | `ALU_SHL`, `EX1_HAS_IMM`, `WB_EN` |
+| `10000` | MOV | `WB_SEL_REG`, `WB_EN` |
+| `10001` | SWAP | `WB_SEL_REG`, `WB_EN`, `SWP` |
+
+### Memory Instructions
+
+| Opcode | Instruction | Active Controls |
+|---|---|---|
+| `10100` | PUSH | `WB_SEL_REG`, `STACK_PUSH`, `MEM_WRITE`, `MEM_USE` |
+| `10101` | POP | `STACK_POP`, `MEM_TO_REG`, `MEM_USE`, `WB_EN` |
+| `10110` | LDD | `WB_SEL_REG`, `EX1_HAS_IMM`, `MEM_OP`, `MEM_TO_REG`, `MEM_USE`, `WB_EN` |
+| `10111` | STD | `WB_SEL_REG`, `EX1_HAS_IMM`, `MEM_OP`, `MEM_WRITE`, `MEM_USE` |
+
+### Branch and Change-of-Control Instructions
+
+| Opcode | Instruction | Active Controls |
+|---|---|---|
+| `11000` | JZ | `EX1_HAS_IMM`, `J_Z` |
+| `11001` | JN | `EX1_HAS_IMM`, `J_N` |
+| `11010` | JC | `EX1_HAS_IMM`, `J_C` |
+| `11011` | JMP | `EX1_HAS_IMM`, `EX2_JMP_CALL` |
+| `11100` | CALL | `EX1_HAS_IMM`, `EX2_JMP_CALL`, `MEM_PCSTORE`, `STACK_PUSH`, `MEM_WRITE`, `MEM_USE` |
+| `11101` | RET | `MEM_RET`, `STACK_POP`, `MEM_USE` |
+| `11110` | INT | `EX2_INDEX`, `MEM_INT`, `MEM_PCSTORE`, `STACK_PUSH`, `MEM_WRITE`, `MEM_USE` |
+| `11111` | RTI | `MEM_RET`, `MEM_RTI`, `STACK_POP`, `MEM_USE` |
+
+Unused opcodes `00111`, `10010`, and `10011` are treated as NOPs by the decoder.
+
+## 7. Instruction Execution Examples
+
+### Example 1 — ADD
+
+```assembly
+ADD R1, R2, R3
+```
+
+The control unit receives opcode `01000` and generates:
+
+```vhdl
+ex1_c(EX1_ALU_OP_HI downto EX1_ALU_OP_LO) <= ALU_ADD;
+wb_c(WB_EN) <= '1';
+```
+
+| Stage | Operation |
+|---|---|
+| IF | Fetch the instruction |
+| ID | Decode the instruction and read R2 and R3 |
+| EX1 | Calculate R2 + R3 and update the appropriate flags |
+| EX2 | Pass the result |
+| MEM | Pass the result without requesting data memory |
+| WB | Write the result into R1 |
+
+### Example 2 — CMP
+
+```assembly
+CMP R1, R2
+```
+
+The control unit selects `ALU_SUB` but does not enable `WB_EN`.
+
+The ALU performs the subtraction to update the condition flags, while the arithmetic result is discarded.
+
+This allows CMP and SUB to reuse the same ALU hardware.
+
+### Example 3 — LDD
+
+```assembly
+LDD R1, 5(R2)
+```
+
+Expected operation:
+
+```text
+R1 ← Memory[R2 + 5]
+```
+
+| Stage | Operation |
+|---|---|
+| IF | Fetch instruction |
+| ID | Decode instruction, read R2 and extract offset |
+| EX1 | Route the required operands and offset |
+| EX2 | Calculate the effective address R2 + 5 |
+| MEM | Request memory data |
+| WB | Write the returned memory data into R1 |
+
+The memory access and pipeline timing must account for synchronous RAM.
+
+### Example 4 — JZ
+
+```assembly
+JZ 100
+```
+
+The control unit generates:
+
+```vhdl
+ex1_c(EX1_HAS_IMM) <= '1';
+ex2_c(EX2_JTYPE_HI downto EX2_JTYPE_LO) <= J_Z;
+```
+
+The control unit identifies the jump type but does not check the Zero flag itself.
+
+When the instruction reaches EX2, the branch logic evaluates the flag, determines whether the jump should occur, and handles the required PC redirection and flag clearing according to the ISA.
+
+Any required pipeline flushing is handled externally.
+
+## 8. Special Instructions
+
+### SWAP
+
+```assembly
+SWAP R1, R2
+```
+
+The intended implementation divides SWAP into two internal MOV-like operations.
+
+```text
+First operation:  R1 ← Original R2
+Second operation: R2 ← Original R1
+```
+
+The control unit generates normal MOV controls and additionally activates `swp`.
+
+The Hazard Unit controls `SWP_HZ`, which selects the register addresses through the ID-stage multiplexers.
+
+| `SWP_HZ` | Source | Destination |
+|---|---|---|
+| `0` | Rsrc1 | Rdst |
+| `1` | Rdst | Rsrc1 |
+
+Both original register values must be preserved until they have been consumed by the two operations. Register-address swapping alone is not sufficient if the original value is overwritten or replaced by forwarding.
+
+The Hazard Unit and datapath are responsible for ensuring correct sequencing.
+
+### CALL and RET
+
+CALL combines an unconditional jump with a stack push.
+
+RET performs a stack pop and restores the return address into the PC.
+
+The control unit provides the required control signals, while the datapath handles the actual PC and SP updates.
+
+### INT and RTI
+
+INT performs a software interrupt using the supplied one-bit interrupt index.
+
+The ISA defines the interrupt handler address as:
+
+```text
+PC ← Memory[index + 2]
+```
+
+The processor must preserve the return address and condition flags.
+
+RTI restores the PC and the preserved flags.
+
+The control unit identifies these operations, but their sequencing and state preservation are implemented externally.
+

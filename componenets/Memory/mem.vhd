@@ -32,15 +32,18 @@ begin
     process(clk)
     begin
         if rising_edge(clk) then
-
             -- Write operation
             if wr = '1' then
                 mem(to_integer(unsigned(address))) <= in_writeData;
             end if;
+        end if;
+    end process;
 
+    process(clk)
+    begin
+        if falling_edge(clk) then
             -- Synchronous read operation
             out_readData <= mem(to_integer(unsigned(address)));
-
         end if;
     end process;
 

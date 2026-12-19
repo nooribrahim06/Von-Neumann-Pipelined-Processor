@@ -79,7 +79,15 @@ The immediate or offset is in bits 15:0 of the next word.
    python assembler.py Tests/OneOperand.asm -o OneOperand
    ```
 
-2. **Simulate** in ModelSim, from the repository root:
+2. **Simulate** in ModelSim, from the repository root, with the script (compiles everything,
+   loads the program, adds waveforms and runs):
+
+   ```tcl
+   do Tests/run.do OneOperand.mem                 ;# 2000 ns, static prediction
+   do Tests/run.do OneOperand.mem 5000 dynamic    ;# 5000 ns, dynamic prediction
+   ```
+
+   or by hand:
 
    ```tcl
    vlib work

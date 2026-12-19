@@ -71,78 +71,22 @@ The immediate or offset is in bits 15:0 of the next word.
 | Branch / call | `JZ` `JN` `JC` `JMP` `CALL` `RET` |
 | Interrupt | `INT 0` `INT 1` `RTI` |
 
-A taken JZ/JN/JC clears the flag it tested.
+## How to Run
 
-## Repository Layout
+1. **Assemble** a program (writes `.mem` for ModelSim and `.mif` for Quartus):
 
-```
-Processor.svg            datapath diagram (draw.io)
-assembler.py             assembler: .asm -> .mem (ModelSim) / .mif (Quartus) / .lst
-RTL/
-  Packages/              cpu_pkg (types, control groups), pipeline (pipeline registers)
-  Registers/             pipeline registers, register file, PC, SP, CCR
-  Components/ALU/        EX1 ALU, EX2 address adder, sign extender
-  Components/Logic Units/ control unit, forwarding unit, hazard unit, branch predictor
-  Memory/                RAM and the memory unit (address / write-data MUXes)
-  Stages/                fetch, decode, ex1, ex2, mem, wb
-  Processor/             top level (processor.vhd)
-tb/                      processor testbench and unit testbenches (CU, FU, HDU)
-Tests/                   course test programs and extra tests (.asm)
-```
+   ```
+   python assembler.py Tests/OneOperand.asm -o OneOperand
+   ```
 
-## Running a Program
+2. **Simulate** in ModelSim, from the repository root:
 
-### 1. Assemble
+   ```tcl
+   vlib work
+   vcom -2008 RTL/Packages/cpu_pkg.vhd RTL/Packages/pipeline.vhd {*}[lsort [glob RTL/Components/*/*.vhd RTL/Memory/*.vhd RTL/Registers/*.vhd]] {*}[lsort [glob RTL/Stages/*.vhd]] RTL/Processor/processor.vhd tb/tb_processor.vhd
+   vsim work.tb_processor
+   mem load -format hex -infile OneOperand.mem /tb_processor/dut/mem_u/ram/mem
+   run 2000ns
+   ```
 
-```
-python assembler.py Tests/OneOperand.asm -o OneOperand
-```
-
-This writes `OneOperand.mem` (for ModelSim), `OneOperand.mif` (for Quartus) and
-`OneOperand.lst` (listing). Numbers are hex by default. `.ORG` sets the address, and a bare
-number stores a data word (for example the reset and interrupt vectors at addresses 0–3).
-Run `python assembler.py -h` for all options.
-
-### 2. Simulate in ModelSim
-
-From the repository root, in the ModelSim console:
-
-```tcl
-vlib work
-vcom -2008 RTL/Packages/cpu_pkg.vhd RTL/Packages/pipeline.vhd \
-    RTL/Registers/registers.vhd RTL/Registers/register_file.vhd \
-    RTL/Components/ALU/Sign_Ext.vhd RTL/Components/ALU/EX1_ALU.vhd RTL/Components/ALU/EX2_ALU.vhd \
-    RTL/Registers/CCR.vhd {RTL/Components/Logic Units/Control_Unit.vhd} \
-    {RTL/Components/Logic Units/Forwarding_Unit.vhd} {RTL/Components/Logic Units/Hazard_Unit.vhd} \
-    RTL/Memory/mem.vhd RTL/Registers/pc_reg.vhd {RTL/Components/Logic Units/Branch_Prediction_Unit.vhd} \
-    RTL/Registers/sp_reg.vhd RTL/Memory/memory_unit.vhd \
-    RTL/Stages/fetch_stage.vhd RTL/Stages/decode_stage.vhd RTL/Stages/ex1_stage.vhd \
-    RTL/Stages/ex2_stage.vhd RTL/Stages/mem_stage.vhd RTL/Stages/wb_stage.vhd \
-    RTL/Processor/processor.vhd tb/tb_processor.vhd
-
-vsim work.tb_processor                      ;# static prediction
-# vsim -gDYNAMIC_BP=true work.tb_processor  ;# dynamic prediction
-mem load -format hex -infile OneOperand.mem /tb_processor/dut/mem_u/ram/mem
-add wave -radix hex /tb_processor/* /tb_processor/dut/fetch_pc /tb_processor/dut/id_u/rf/regs
-run 2000ns
-```
-
-The testbench releases reset after about 20 ns, and the clock period is 10 ns. To drive the
-input port or raise a hardware interrupt between runs:
-
-```tcl
-force /tb_processor/inp 32'h0000000A
-force /tb_processor/intr 1 ; run 10ns ; force /tb_processor/intr 0
-```
-
-You can also pulse the interrupt at a fixed cycle with the testbench generic, e.g.
-`vsim -gINTR_AT=110 work.tb_processor`.
-
-> `Tests/run.do` was written for a flat folder layout (all `.vhd` files in one folder, with
-> the older file names). With this repository's folders, use the commands above.
-
-### 3. Synthesize
-
-Add every file in `RTL/` to a Quartus project with `processor` as the top-level entity and
-device 5CSEMA5F31C6. The RAM (`mem.vhd`) is initialized from `program.mif`, so copy the `.mif`
-that the assembler produced to `program.mif` in the project folder.
+   Use `vsim -gDYNAMIC_BP=true work.tb_processor` for dynamic branch prediction.

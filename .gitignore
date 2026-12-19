@@ -1,1 +1,36 @@
+# Editor / language server
 vhdl_ls.toml
+.vscode/
+
+# ModelSim / Questa (created by Tests/run.do)
+work/
+transcript
+*.wlf
+wlf*
+modelsim.ini
+
+# Assembler output (python assembler.py <file>.asm)
+*.mem
+*.mif
+*.lst
+
+# Quartus project output
+db/
+incremental_db/
+output_files/
+simulation/
+greybox_tmp/
+*.qws
+*.bak
+*.rpt
+*.summary
+*.smsg
+*.done
+*.jdi
+*.sof
+*.pof
+*.sld
+
+# Python
+__pycache__/
+*.pyc

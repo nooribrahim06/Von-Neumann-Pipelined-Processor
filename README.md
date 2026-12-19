@@ -86,15 +86,3 @@ The immediate or offset is in bits 15:0 of the next word.
    do Tests/run.do OneOperand.mem                 ;# 2000 ns, static prediction
    do Tests/run.do OneOperand.mem 5000 dynamic    ;# 5000 ns, dynamic prediction
    ```
-
-   or by hand:
-
-   ```tcl
-   vlib work
-   vcom -2008 RTL/Packages/cpu_pkg.vhd RTL/Packages/pipeline.vhd {*}[lsort [glob RTL/Components/*/*.vhd RTL/Memory/*.vhd RTL/Registers/*.vhd]] {*}[lsort [glob RTL/Stages/*.vhd]] RTL/Processor/processor.vhd tb/tb_processor.vhd
-   vsim work.tb_processor
-   mem load -format hex -infile OneOperand.mem /tb_processor/dut/mem_u/ram/mem
-   run 2000ns
-   ```
-
-   Use `vsim -gDYNAMIC_BP=true work.tb_processor` for dynamic branch prediction.

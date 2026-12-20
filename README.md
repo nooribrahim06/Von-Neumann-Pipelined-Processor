@@ -6,6 +6,8 @@ and software and hardware interrupts. It was built for the Computer Architecture
 (Team 6, Cairo University, Faculty of Engineering) and targets the Intel Cyclone V
 (5CSEMA5F31C6) at 50 MHz.
 
+The [RTL documentation](RTL/README.md) covers pipeline timing, hazard handling, branch prediction and interrupt sequencing.
+
 ![Processor datapath](Processor.svg)
 
 ## Highlights
